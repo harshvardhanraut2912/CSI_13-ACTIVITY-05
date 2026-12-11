@@ -15,22 +15,34 @@ export async function POST(req: NextRequest) {
     }
 
     const input = String(phone).trim();
+    const isEmail = input.includes('@');
     const cleanPhone = normalizePhone(input);
     const cleanEmail = input.toLowerCase();
 
     const supabase = getSupabase();
-    let { data: userRow, error } = await supabase
-      .from('users').select('*').eq('phone', cleanPhone).maybeSingle();
-    if (error) throw new Error(error.message);
-    if (!userRow) {
+    let userRow = null;
+
+    if (isEmail) {
       const byEmail = await supabase.from('users').select('*').eq('email', cleanEmail).maybeSingle();
       if (byEmail.error) throw new Error(byEmail.error.message);
       userRow = byEmail.data;
+    } else {
+      if (cleanPhone) {
+        const byPhone = await supabase.from('users').select('*').eq('phone', cleanPhone).maybeSingle();
+        if (byPhone.error) throw new Error(byPhone.error.message);
+        userRow = byPhone.data;
+      }
+      if (!userRow) {
+        const byEmail = await supabase.from('users').select('*').eq('email', cleanEmail).maybeSingle();
+        if (byEmail.error) throw new Error(byEmail.error.message);
+        userRow = byEmail.data;
+      }
     }
+
     if (!userRow) {
       return NextResponse.json({ error: 'No account found with this phone number or email ID.' }, { status: 404 });
     }
-    if (!(await verifyPassword(password, userRow.password_hash))) {
+    if (!userRow.password_hash || !(await verifyPassword(password, userRow.password_hash))) {
       return NextResponse.json({ error: 'Incorrect password. Please verify and try again.' }, { status: 401 });
     }
 
@@ -47,6 +59,16 @@ export async function POST(req: NextRequest) {
     return response;
   } catch (error) {
     console.error('Login error:', error);
-    return NextResponse.json({ error: error instanceof Error ? error.message : 'Login failed' }, { status: 500 });
+    const msg = error instanceof Error ? error.message : 'Login failed';
+    if (msg.includes('fetch failed') || msg.includes('ENOTFOUND')) {
+      return NextResponse.json(
+        {
+          error:
+            'Database service unreachable (Supabase host could not be resolved). Check whether your Supabase project is paused or its URL is valid.',
+        },
+        { status: 503 }
+      );
+    }
+    return NextResponse.json({ error: msg }, { status: 500 });
   }
 }
